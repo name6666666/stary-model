@@ -51,7 +51,7 @@ def quantize(notes: list[PMNote], unit: float):
 BEAT_PEICES = 2
 LENGTH = 1024   # 二的n次方吉利
 
-def transform_midi(midi: PrettyMIDI):
+def transform_midi(midi: PrettyMIDI, offset = 0):
     [melody_instr, chords_instr] = cast(list[Instrument], midi.instruments[0:2])
     melody, chords = cast(tuple[list[PMNote], list[PMNote]], (melody_instr.notes, chords_instr.notes))
     unit = 60 / midi.estimate_tempo() / BEAT_PEICES
@@ -66,7 +66,7 @@ def transform_midi(midi: PrettyMIDI):
         m.sort(key=lambda n: n.pitch, reverse=True)
         if m:
             note = m[0]
-            token_id_lst.append(Note(tone=note.pitch % 12, oct=note.pitch // 12 - 6).token_id) # type: ignore
+            token_id_lst.append(Note(tone=note.pitch % 12, oct=note.pitch // 12 - 6 + offset).token_id) # type: ignore
         else:
             token_id_lst.append(Empty().token_id)
     if len(token_id_lst) > LENGTH - 1:
@@ -78,7 +78,15 @@ def transform_midi(midi: PrettyMIDI):
 def transform_from_dir(dir: str):
     ret: list[list[int]] = []
     for i in Path(dir).iterdir():
-        ret.append(transform_midi(PrettyMIDI(i)))
+        midi = PrettyMIDI(i)
+        all_offset: list[list[int]] = []
+        for offset in range(-2, 3):
+            try:
+                tokens_id = transform_midi(midi, offset)
+                all_offset.append(tokens_id)
+            except ValueError:
+                pass
+        ret.extend(all_offset)
     return ret
 
 def tokens_id_to_midi(tokens_id: list[int], bpm=140):

@@ -2,7 +2,7 @@ from stary_model import *
 from datetime import datetime
 
 
-model_date = '2026-12-24T23-07-19-092072'
+model_date = '2026-12-25T00-00-05-669769'
 
 tensor = predict(
     f'checkpoints/{model_date}.pth',

@@ -4,8 +4,12 @@ from datetime import datetime
 
 checkpoint_name = datetime.now().strftime("%Y-%m-%dT%H-%M-%S-%f") + ".pth"
 
+token_streams = transform_from_dir("midi_samples")
+
+print(f'样本数：{token_streams}')
+
 loop(
-    torch.tensor(transform_from_dir("midi_samples")),
+    torch.tensor(token_streams),
     f"checkpoints/{checkpoint_name}",
     resume=False,
 )
