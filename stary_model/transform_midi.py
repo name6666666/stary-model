@@ -123,3 +123,5 @@ def tokens_id_to_midi(tokens_id: list[int], bpm=140):
     ret.instruments[0].notes = melodys
     ret.instruments[1].notes = chords
     return ret
+
+__all__ = ['tokens_id_to_midi', 'transform_from_dir', 'transform_midi']

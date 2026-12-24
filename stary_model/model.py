@@ -1,4 +1,4 @@
-from ._vocab_table import vocab
+from ._vocab_table import vocab, End, Padding
 from torch import nn, Tensor
 import torch
 import os
@@ -199,4 +199,103 @@ def loop(
 
     return model
 
-__all__ = ['StaryModel', 'loop']
+def predict(
+    checkpoint_path: str,
+    prefix: Tensor | list[int],
+    max_length: int = 1024,
+    temperature: float = 1.0,
+    top_k: int | None = None,
+    device: str | torch.device | None = None,
+) -> Tensor:
+    """加载训练检查点，根据已有前缀补全至 End Token。
+
+    参数:
+        checkpoint_path: loop 保存的 .pth 检查点路径。
+        prefix: 起始 token ID 列表或形状为 (sequence,) 的张量。
+        max_length: 可生成的最大序列长度。
+        temperature: 采样温度；设为 0 时使用贪心解码。
+        top_k: 采样时只保留概率最高的 K 个候选；None 表示不限制。
+
+    返回:
+        包含前缀和生成内容的一维 token ID 张量。
+    """
+    if not os.path.isfile(checkpoint_path):
+        raise FileNotFoundError(f"检查点文件不存在：{checkpoint_path}")
+    if max_length <= 0:
+        raise ValueError("max_length 必须大于 0")
+    if temperature < 0:
+        raise ValueError("temperature不能小于0")
+    if top_k is not None and top_k <= 0:
+        raise ValueError("top_k 必须大于0")
+
+    if isinstance(prefix, Tensor):
+        if prefix.ndim != 1:
+            raise ValueError("prefix 的形状应为 (sequence,) ")
+        prefix_ids = prefix.detach().to(dtype=torch.long).cpu().tolist()
+    else:
+        prefix_ids = [int(token_id) for token_id in prefix]
+
+    if not prefix_ids:
+        raise ValueError("prefix不能为空")
+    if any(token_id < 0 or token_id >= vocab.size for token_id in prefix_ids):
+        raise ValueError(f"prefix包含非法token ID，应在0~{vocab.size - 1}")
+
+    end_id = End().token_id
+    padding_id = Padding().token_id
+
+    if device is None:
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    else:
+        device = torch.device(device)
+
+    model = StaryModel().to(device)
+    checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=False)
+
+    if "model" in checkpoint:
+        model.load_state_dict(checkpoint["model"])
+    elif isinstance(checkpoint, dict) and all(
+        isinstance(key, str) for key in checkpoint
+    ):
+        model.load_state_dict(checkpoint)
+    else:
+        raise RuntimeError("检查点中没有找到模型权重model")
+
+    model.eval()
+    generated = prefix_ids[:max_length]
+
+    if end_id in generated or padding_id in generated:
+        stop_index = next(
+            index
+            for index, token_id in enumerate(generated)
+            if token_id in (end_id, padding_id)
+        )
+        return torch.tensor(generated[:stop_index + 1], dtype=torch.long)
+
+    with torch.no_grad():
+        while len(generated) < max_length:
+            if len(generated) > model.position.num_embeddings:
+                break
+
+            input_ids = torch.tensor([generated], dtype=torch.long, device=device)
+            logits = model(input_ids)[:, -1, :]
+
+            if temperature == 0:
+                next_id = int(torch.argmax(logits, dim=-1).item())
+            else:
+                logits = logits / temperature
+                if top_k is not None:
+                    values, indices = torch.topk(logits, k=min(top_k, logits.size(-1)))
+                    filtered = torch.full_like(logits, float("-inf"))
+                    filtered.scatter_(1, indices, values)
+                    logits = filtered
+
+                probabilities = torch.softmax(logits, dim=-1)
+                next_id = int(torch.multinomial(probabilities, num_samples=1).item())
+
+            generated.append(next_id)
+            if next_id in (end_id, padding_id):
+                break
+
+    return torch.tensor(generated, dtype=torch.long)
+
+__all__ = ['StaryModel', 'loop', 'predict']
