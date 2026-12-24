@@ -31,7 +31,7 @@ class StaryModel(nn.Module):
             dropout=dropout,
             activation="gelu",
             batch_first=True,
-            norm_first=True,
+            norm_first=False,
         )
         self.transformer = nn.TransformerEncoder(
             encoder_layer,
@@ -105,7 +105,7 @@ def loop(
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = StaryModel().to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=learning_rate)
-    criterion = nn.CrossEntropyLoss(ignore_index=0)
+    criterion = nn.CrossEntropyLoss(ignore_index=Padding().token_id, label_smoothing=0.05)
 
     checkpoint_dir = os.path.dirname(os.path.abspath(checkpoint_path))
     os.makedirs(checkpoint_dir, exist_ok=True)
@@ -203,8 +203,8 @@ def predict(
     checkpoint_path: str,
     prefix: Tensor | list[int],
     max_length: int = 1024,
-    temperature: float = 1.0,
-    top_k: int | None = None,
+    temperature: float = 0.8,
+    top_k: int | None = 40,
     device: str | torch.device | None = None,
 ) -> Tensor:
     """加载训练检查点，根据已有前缀补全至 End Token。
@@ -278,6 +278,15 @@ def predict(
 
             input_ids = torch.tensor([generated], dtype=torch.long, device=device)
             logits = model(input_ids)[:, -1, :]
+
+            logits[:, padding_id] = float("-inf")
+            if len(generated) - len(prefix_ids) < 32:
+                logits[:, end_id] = float("-inf")
+
+            if len(generated) >= 3:
+                last_id = generated[-1]
+                if generated[-1] == generated[-2] == generated[-3]:
+                    logits[:, last_id] = float("-inf")
 
             if temperature == 0:
                 next_id = int(torch.argmax(logits, dim=-1).item())
