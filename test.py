@@ -5,12 +5,10 @@ vocab = VocabTable()
 
 @vocab.register
 class Test(TokenKind):
-    max = 67
-    foo: int = 91
+    a: int = 67
 
 @vocab.register
 class Foo(TokenKind):
-    max = 78
-    fuck: int = 91
+    pass
 
 vocab.terminate_register()

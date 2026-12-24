@@ -1,28 +1,30 @@
 from pydantic import BaseModel, ConfigDict
 from typing import ClassVar, Self, cast
-from abc import ABC, abstractmethod
 
 class VocabError(Exception): pass
 
-class TokenKind(BaseModel, ABC):
-    """它本身是pydantic.BaseModel子类，实现和整数的相互转换和max类变量，配合VocabTable类就能得到词表。
-    注意，所有字段都要是不可变对象，max不要重复赋值，不要赋给实例，以防出现未定义行为"""
+class TokenKind(BaseModel):
+    """是pydantic.BaseModel子类，通过实现和整数的相互转换和max类变量，配合VocabTable类就能得到词表。
+    注意，max不要重复赋值，不要赋给实例，以防出现未定义行为"""
     model_config = ConfigDict(strict=True, frozen=True)
     _tokenizer: ClassVar['VocabTable']
-    max: ClassVar[int]
+    max: ClassVar[int] = 0
+
+    def __str__(self) -> str:
+        origin = super().__str__()
+        if origin:
+            return f'[{self.__class__.__name__}({origin})]'
+        else:
+            return f'[{self.__class__.__name__}]'
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
-        def check(var: str):
-            if var not in cls.__dict__:
-                raise VocabError(f'未设置{var}')
-        check('max')
         def __init_subclass__(*a, **k):
             raise VocabError('禁止继承TokenKind的子类')
         cls.__init_subclass__ = __init_subclass__
     
     def to_int(self) -> int:
-        ret = self._to_int()
+        ret = self.raw_to_int()
         if not (0 <= ret <= self.max):
             raise VocabError(f'整数{ret}超出范围{0}~{self.max}')
         return ret
@@ -31,30 +33,32 @@ class TokenKind(BaseModel, ABC):
     def from_int(cls, integer: int) -> Self:
         if not (0 <= integer <= cls.max):
             raise VocabError(f'整数{integer}超出范围{0}~{cls.max}')
-        return cls._from_int(integer)
+        return cls.raw_from_int(integer)
 
     @property
     def token_id(self) -> int:
         try:
             return self.__class__._tokenizer._get_id(self)
         except AttributeError as e:
-            raise VocabError('TokenKind没有注册一个Tokenizer并且被获取id') from e
+            raise VocabError('TokenKind没有被注册却被访问id') from e
 
-    @abstractmethod
-    def _to_int(self) -> int:
-        """把对象转换为整数，to_int会在调用它的同时，用0和max检查转换结果"""
+    def raw_to_int(self) -> int:
+        """把对象转换为整数，to_int会在调用它的同时，用0和max检查转换结果。
+        一定要和raw_from_int成对重写"""
+        return 0
 
     @classmethod
-    @abstractmethod
-    def _from_int(cls, integer: int) -> Self:
-        """把整数转换为对象，from_int会在调用它的同时，用0和max检查整数"""
+    def raw_from_int(cls, integer: int) -> Self:
+        """把整数转换为对象，from_int会在调用它的同时，用0和max检查整数。
+        一定要和raw_to_int成对重写"""
+        return cls()
 
 class VocabTable:
-    """注册TokenKind，获取一个永远以0开始id，以max_id属性为最大id的词表"""
+    """注册TokenKind，获取一个永远以0开始id，以size属性为词量的id连续词表"""
     def __init__(self) -> None:
         self._token_kinds: list[type[TokenKind]] = []
         self._register_terminated = False
-        self._max_id: int | None = None
+        self._size: int | None = None
 
     def register(self, token_kind: type[TokenKind]):
         if self._register_terminated:
@@ -64,18 +68,18 @@ class VocabTable:
         return token_kind
 
     @property
-    def max_id(self) -> int:
+    def size(self) -> int:
         if not self._register_terminated:
             raise VocabError('注册还未终止')
-        return cast(int, self._max_id)
+        return cast(int, self._size)
 
     def terminate_register(self, validate = True):
-        max = 0
+        size = 0
         for i in self._token_kinds:
-            max += i.max
-        self._max_id = max
+            size += i.max + 1
+        self._size = size
         if validate:
-            tokens = [self._get_token(i) for i in range(max)]
+            tokens = [self._get_token(i) for i in range(size)]
             if len(tokens) != len(set(tokens)):
                 raise VocabError('token映射检查未通过')
         self._register_terminated = True
@@ -86,7 +90,7 @@ class VocabTable:
         return self._get_token(key)
 
     def _get_token(self, integer: int) -> TokenKind:
-        if integer >= 0:
+        if 0 <= integer < cast(int, self._size):
             for i in self._token_kinds:
                 if 0 <= integer <= i.max:
                     return i.from_int(integer)
@@ -96,7 +100,7 @@ class VocabTable:
     def _get_id(self, token_kind: TokenKind) -> int:
         offset = 0
         for i in self._token_kinds:
-            if isinstance(token_kind, i):
+            if type(token_kind) is i:
                 return token_kind.to_int() + offset
             offset += i.max + 1
         raise VocabError(f'token kind {token_kind}不合法')
