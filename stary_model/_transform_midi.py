@@ -1,15 +1,17 @@
 from pretty_midi import PrettyMIDI, Instrument, Note as PMNote
 from typing import cast
 from pychord import find_chords_from_notes, Chord as PCChord
-from math import isclose
 from itertools import zip_longest
 from pathlib import Path
 from ._vocab_table import *
 
 
 NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
-def from_pitches_to_chords(pitches: list[int]) -> list[PCChord]:
-    return find_chords_from_notes([NOTE_NAMES[i % 12] for i in pitches])
+def from_pitches_to_chords(pitches: list[int]) -> list[str]:
+    ret: list[str] = []
+    for i in find_chords_from_notes([NOTE_NAMES[i % 12] for i in pitches]):
+        ret.append(i.chord.split('/')[0].strip())
+    return ret
 
 KIND_TABLE: dict[ChordKind, list[str]] = {
     ChordKind.C: ['C', 'CM7'],
@@ -24,7 +26,7 @@ KIND_TABLE: dict[ChordKind, list[str]] = {
     ChordKind.DT_MAJ: ['C7', 'Gm7', 'Gm'],
 }
 def infer_kind(pitches: list[int]) -> ChordKind:
-    chords = [i.chord for i in from_pitches_to_chords(pitches)]
+    chords = from_pitches_to_chords(pitches)
     table: dict[str, ChordKind] = {}
     for k, v in KIND_TABLE.items():
         for i in v:
@@ -32,27 +34,21 @@ def infer_kind(pitches: list[int]) -> ChordKind:
     for k in table:
         if k in chords:
             return table[k]
-    raise ValueError(f'非法音调列表{pitches}')
+    raise ValueError(f'非法音调列表{pitches} ({','.join(NOTE_NAMES[i % 12] for i in pitches)})，和弦列表为{chords}')
 
 def quantize(notes: list[PMNote], unit: float):
+    """这个函数由AI编写"""
+    if unit <= 0:
+        raise ValueError('unit必须大于0')
+
     notes.sort(key=lambda n: n.start)
     ret: list[list[PMNote]] = []
-    current: list[PMNote] = []
     for i in notes:
-        if isclose(len(ret) * unit, i.start, abs_tol=0.02):
-            current.append(i)
-        elif len(ret) * unit <= i.start <= (len(ret) + 1) * unit:
-            current.append(i)
-        else:
-            ret.append(current)
-            current = []
+        step = max(0, int(i.start / unit + 0.5))
+        while len(ret) <= step:
+            ret.append([])
+        ret[step].append(i)
     return ret
-"""临时代码"""
-midi = PrettyMIDI('midi_samples/New Song.mid')
-notes = midi.instruments[0].notes
-print(notes)
-print(quantize(notes, 60 / midi.estimate_tempo() / 2))
-"""结束"""
 
 BEAT_PEICES = 2
 LENGTH = 1024   # 二的n次方吉利
@@ -81,9 +77,11 @@ def transform_midi(midi: PrettyMIDI, offset = 0):
     assert len(ret) == LENGTH
     return ret
 
-def transform_from_dir(dir: str, reproduce = True):
+def transform_from_dir(dir: str, reproduce = True, print_progress = True):
     ret: list[list[Token]] = []
     for i in Path(dir).iterdir():
+        if print_progress:
+            print(f'Transforming {str(i)}')
         midi = PrettyMIDI(i)
         all_offset: list[list[Token]] = []
         if reproduce:
