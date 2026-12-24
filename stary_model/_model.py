@@ -117,7 +117,7 @@ def loop(
             model.load_state_dict(checkpoint["model"])
             optimizer.load_state_dict(checkpoint["optimizer"])
             start_epoch = int(checkpoint.get("epoch", 0)) + 1
-            print(f"已恢复训练检查点：epoch {start_epoch - 1}")
+            print(f"已恢复训练检查点：epoch {start_epoch - 1}", flush=True)
         except (OSError, RuntimeError, KeyError) as error:
             raise RuntimeError(f"无法加载检查点：{checkpoint_path}") from error
     elif resume:
@@ -162,7 +162,7 @@ def loop(
                 token_count += valid_tokens
 
             average_loss = total_loss / max(token_count, 1)
-            print(f"Epoch {epoch}/{epochs} - loss: {average_loss:.6f}")
+            print(f"Epoch {epoch}/{epochs} - loss: {average_loss:.6f}", flush=True)
 
             if epoch % save_interval == 0:
                 torch.save(
@@ -174,7 +174,7 @@ def loop(
                     },
                     checkpoint_path,
                 )
-                print(f"已保存检查点：{checkpoint_path}")
+                print(f"已保存检查点：{checkpoint_path}", flush=True)
 
         torch.save(
             {
@@ -184,7 +184,7 @@ def loop(
             },
             checkpoint_path,
         )
-        print(f"训练完成，已保存检查点：{checkpoint_path}")
+        print(f"训练完成，已保存检查点：{checkpoint_path}", flush=True)
 
     except KeyboardInterrupt:
         torch.save(
@@ -195,7 +195,7 @@ def loop(
             },
             checkpoint_path,
         )
-        print(f"训练已中断，已保存检查点：{checkpoint_path}")
+        print(f"训练已中断，已保存检查点：{checkpoint_path}", flush=True)
 
     return model
 

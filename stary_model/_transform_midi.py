@@ -75,17 +75,20 @@ def transform_midi(midi: PrettyMIDI, offset = 0):
     assert len(ret) == LENGTH
     return ret
 
-def transform_from_dir(dir: str):
+def transform_from_dir(dir: str, reproduce = True):
     ret: list[list[int]] = []
     for i in Path(dir).iterdir():
         midi = PrettyMIDI(i)
         all_offset: list[list[int]] = []
-        for offset in range(-2, 3):
-            try:
-                tokens_id = transform_midi(midi, offset)
+        if reproduce:
+            for offset in range(-2, 3):
+                try:
+                    tokens_id = transform_midi(midi, offset)
+                except ValueError:
+                    continue
                 all_offset.append(tokens_id)
-            except ValueError:
-                pass
+        else:
+            all_offset.append(transform_midi(midi))
         ret.extend(all_offset)
     return ret
 
