@@ -84,6 +84,7 @@ def loop(
     epochs: int = 100,
     batch_size: int | None = None,
     learning_rate: float = 1e-3,
+    resume: bool = False,
 ):
     """训练自回归模型。
 
@@ -110,12 +111,17 @@ def loop(
     os.makedirs(checkpoint_dir, exist_ok=True)
 
     start_epoch = 1
-    if os.path.isfile(checkpoint_path):
-        checkpoint = torch.load(checkpoint_path, map_location=device)
-        model.load_state_dict(checkpoint["model"])
-        optimizer.load_state_dict(checkpoint["optimizer"])
-        start_epoch = int(checkpoint.get("epoch", 0)) + 1
-        print(f"已恢复训练检查点：epoch {start_epoch - 1}")
+    if resume and os.path.isfile(checkpoint_path):
+        try:
+            checkpoint = torch.load(checkpoint_path, map_location=device)
+            model.load_state_dict(checkpoint["model"])
+            optimizer.load_state_dict(checkpoint["optimizer"])
+            start_epoch = int(checkpoint.get("epoch", 0)) + 1
+            print(f"已恢复训练检查点：epoch {start_epoch - 1}")
+        except (OSError, RuntimeError, KeyError) as error:
+            raise RuntimeError(f"无法加载检查点：{checkpoint_path}") from error
+    elif resume:
+        raise FileNotFoundError(f"检查点文件不存在：{checkpoint_path}")
 
     if batch_size is None:
         batch_size = data.size(0)

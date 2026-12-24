@@ -11,39 +11,27 @@ NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
 def from_pitches_to_chords(pitches: list[int]) -> list[PCChord]:
     return find_chords_from_notes([NOTE_NAMES[i % 12] for i in pitches])
 
-KIND_TABLE = {
-    'C': ChordKind.C,
-    'Dm': ChordKind.D,
-    'Em': ChordKind.E,
-    'F': ChordKind.F,
-    'G': ChordKind.DS_MAJ,
-    'Am': ChordKind.A,
-    'Bdim': ChordKind.DS_MAJ,
-    'CM7': ChordKind.C,
-    'Dm7': ChordKind.D,
-    'Em7': ChordKind.E,
-    'FM7': ChordKind.F,
-    'G7': ChordKind.DS_MAJ,
-    'Am7': ChordKind.A,
-    'B7': ChordKind.DD,
-    'D': ChordKind.DD,
-    'D7': ChordKind.DD,
-    'E': ChordKind.DS_MIN,
-    'E7': ChordKind.DS_MIN,
-    'A': ChordKind.DT_MIN,
-    'A7': ChordKind.DT_MIN,
-    'C7': ChordKind.DT_MAJ,
-    'Gm7': ChordKind.DT_MAJ,
-    'Gm': ChordKind.DT_MAJ,
-    'F#dim': ChordKind.DD,
-    'F#dim7': ChordKind.DD,
-    'Fm7b5': ChordKind.DD,
+KIND_TABLE: dict[ChordKind, list[str]] = {
+    ChordKind.C: ['C', 'CM7'],
+    ChordKind.D: ['Dm', 'Dm7'],
+    ChordKind.E: ['Em', 'Em7'],
+    ChordKind.F: ['F', 'FM7'],
+    ChordKind.DS_MAJ: ['G', 'Bdim', 'G7'],
+    ChordKind.A: ['Am', 'Am7'],
+    ChordKind.DD: ['B7', 'D', 'D7', 'F#dim', 'F#dim7', 'Fm7b5'],
+    ChordKind.DS_MIN: ['E', 'E7'],
+    ChordKind.DT_MIN: ['A', 'A7'],
+    ChordKind.DT_MAJ: ['C7', 'Gm7', 'Gm'],
 }
 def infer_kind(pitches: list[int]) -> ChordKind:
     chords = [i.chord for i in from_pitches_to_chords(pitches)]
-    for k in KIND_TABLE:
+    table: dict[str, ChordKind] = {}
+    for k, v in KIND_TABLE.items():
+        for i in v:
+            table[i] = k
+    for k in table:
         if k in chords:
-            return KIND_TABLE[k]
+            return table[k]
     raise ValueError(f'非法音调列表{pitches}')
 
 def quantize(notes: list[PMNote], unit: float):
@@ -91,4 +79,47 @@ def transform_from_dir(dir: str):
     ret: list[list[int]] = []
     for i in Path(dir).iterdir():
         ret.append(transform_midi(PrettyMIDI(i)))
+    return ret
+
+def tokens_id_to_midi(tokens_id: list[int], bpm=140):
+    tokens = [vocab[i] for i in tokens_id]
+    unit = 60 / bpm / BEAT_PEICES
+    melodys: list[PMNote] = []
+    chords: list[PMNote] = []
+
+    current_units = 0
+    for i in tokens:
+        if isinstance(i, End):
+            break
+        elif isinstance(i, Empty):
+            current_units += 1
+        elif isinstance(i, Chord):
+            notation = KIND_TABLE[i.kind][0] # type: ignore
+            pitches = PCChord(notation).components(False)
+            for pitch in pitches:
+                chords.append(
+                    PMNote(
+                        pitch=pitch + 36,
+                        velocity=127,
+                        start=current_units * unit,
+                        end=current_units * unit + unit * 2
+                    )
+                )
+        elif isinstance(i, Note):
+            melodys.append(
+                PMNote(
+                    pitch=i.tone + (i.oct + 7) * 12, # type: ignore
+                    velocity=127,
+                    start=current_units * unit,
+                    end=current_units * unit + unit * 2
+                )
+            )
+            current_units += 1
+        else:
+            raise ValueError(f'不期望的token：{i}')
+
+    ret = PrettyMIDI()
+    ret.instruments.extend([Instrument(0) for _ in range(2)])
+    ret.instruments[0].notes = melodys
+    ret.instruments[1].notes = chords
     return ret
