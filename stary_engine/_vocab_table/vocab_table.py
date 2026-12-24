@@ -3,7 +3,7 @@ from typing import ClassVar, Self, cast
 
 class VocabError(Exception): pass
 
-class TokenKind(BaseModel):
+class Token(BaseModel):
     """是pydantic.BaseModel子类，通过实现和整数的相互转换和max类变量，配合VocabTable类就能得到词表。
     注意，max不要重复赋值，不要赋给实例，以防出现未定义行为"""
     model_config = ConfigDict(strict=True, frozen=True)
@@ -20,7 +20,7 @@ class TokenKind(BaseModel):
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
         def __init_subclass__(*a, **k):
-            raise VocabError('禁止继承TokenKind的子类')
+            raise VocabError('禁止继承Token的子类')
         cls.__init_subclass__ = __init_subclass__
     
     def to_int(self) -> int:
@@ -40,7 +40,7 @@ class TokenKind(BaseModel):
         try:
             return self.__class__._tokenizer._get_id(self)
         except AttributeError as e:
-            raise VocabError('TokenKind没有被注册却被访问id') from e
+            raise VocabError('Token没有被注册却被访问id') from e
 
     def raw_to_int(self) -> int:
         """把对象转换为整数，to_int会在调用它的同时，用0和max检查转换结果。
@@ -54,13 +54,13 @@ class TokenKind(BaseModel):
         return cls()
 
 class VocabTable:
-    """注册TokenKind，获取一个永远以0开始id，以size属性为词量的id连续词表"""
+    """注册Token，获取一个永远以0开始id，以size属性为词量的id连续词表"""
     def __init__(self) -> None:
-        self._token_kinds: list[type[TokenKind]] = []
+        self._token_kinds: list[type[Token]] = []
         self._register_terminated = False
         self._size: int | None = None
 
-    def register(self, token_kind: type[TokenKind]):
+    def register(self, token_kind: type[Token]):
         if self._register_terminated:
             raise VocabError('注册已经终止')
         self._token_kinds.append(token_kind)
@@ -79,17 +79,23 @@ class VocabTable:
             size += i.max + 1
         self._size = size
         if validate:
-            tokens = [self._get_token(i) for i in range(size)]
-            if len(tokens) != len(set(tokens)):
-                raise VocabError('token映射检查未通过')
+            tokens = []
+            for i in range(size):
+                kind = self._get_token(i)
+                if self._get_id(kind) != i:
+                    raise VocabError('token映射检查未通过：token无法正确转回id')
+                tokens.append(kind)
+            tokens_set = set(tokens)
+            if len(tokens) != len(tokens_set):
+                raise VocabError('token映射检查未通过：id存在一对多')
         self._register_terminated = True
 
-    def __getitem__(self, key: int) -> TokenKind:
+    def __getitem__(self, key: int) -> Token:
         if not self._register_terminated:
             raise VocabError('注册还未终止')
         return self._get_token(key)
 
-    def _get_token(self, token_id: int) -> TokenKind:
+    def _get_token(self, token_id: int) -> Token:
         integer = token_id
         if 0 <= integer < cast(int, self._size):
             for i in self._token_kinds:
@@ -98,7 +104,7 @@ class VocabTable:
                 integer -= i.max + 1
         raise VocabError(f'token id {token_id}不合法')
 
-    def _get_id(self, token_kind: TokenKind) -> int:
+    def _get_id(self, token_kind: Token) -> int:
         offset = 0
         for i in self._token_kinds:
             if type(token_kind) is i:
@@ -106,4 +112,4 @@ class VocabTable:
             offset += i.max + 1
         raise VocabError(f'token kind {token_kind}不合法')
 
-__all__ = ['VocabError', 'TokenKind', 'VocabTable']
+__all__ = ['VocabError', 'Token', 'VocabTable']

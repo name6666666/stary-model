@@ -1,0 +1,1 @@
+from stary_engine import model
