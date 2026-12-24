@@ -62,4 +62,4 @@ class Empty(Token): pass
 
 vocab.terminate_register()
 
-__all__ = ['Empty', 'Note', 'Padding', 'End', 'Chord', 'vocab', 'ChordKind']
+__all__ = ['Empty', 'Note', 'Padding', 'End', 'Chord', 'vocab', 'ChordKind', 'Token']

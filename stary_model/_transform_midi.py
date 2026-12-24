@@ -47,6 +47,12 @@ def quantize(notes: list[PMNote], unit: float):
             ret.append(current)
             current = []
     return ret
+"""临时代码"""
+midi = PrettyMIDI('midi_samples/New Song.mid')
+notes = midi.instruments[0].notes
+print(notes)
+print(quantize(notes, 60 / midi.estimate_tempo() / 2))
+"""结束"""
 
 BEAT_PEICES = 2
 LENGTH = 1024   # 二的n次方吉利
@@ -57,29 +63,29 @@ def transform_midi(midi: PrettyMIDI, offset = 0):
     unit = 60 / midi.estimate_tempo() / BEAT_PEICES
     quantized_melody = quantize(melody, unit)
     quantized_chords = quantize(chords, unit)
-    token_id_lst: list[int] = []
+    token_lst: list[Token] = []
     for m, c in zip_longest(quantized_melody, quantized_chords, fillvalue=[]):
         if c:
             pitches = [cast(int, i.pitch) for i in c]
             kind = infer_kind(pitches)
-            token_id_lst.append(Chord(kind=kind).token_id) # type: ignore
+            token_lst.append(Chord(kind=kind)) # type: ignore
         m.sort(key=lambda n: n.pitch, reverse=True)
         if m:
             note = m[0]
-            token_id_lst.append(Note(tone=note.pitch % 12, oct=note.pitch // 12 - 6 + offset).token_id) # type: ignore
+            token_lst.append(Note(tone=note.pitch % 12, oct=note.pitch // 12 - 6 + offset)) # type: ignore
         else:
-            token_id_lst.append(Empty().token_id)
-    if len(token_id_lst) > LENGTH - 1:
+            token_lst.append(Empty())
+    if len(token_lst) > LENGTH - 1:
         raise ValueError('midi太长了')
-    ret = token_id_lst + [End().token_id] + [Padding().token_id] * (LENGTH - 1 - len(token_id_lst))
+    ret = token_lst + [End()] + [Padding()] * (LENGTH - 1 - len(token_lst))
     assert len(ret) == LENGTH
     return ret
 
 def transform_from_dir(dir: str, reproduce = True):
-    ret: list[list[int]] = []
+    ret: list[list[Token]] = []
     for i in Path(dir).iterdir():
         midi = PrettyMIDI(i)
-        all_offset: list[list[int]] = []
+        all_offset: list[list[Token]] = []
         if reproduce:
             for offset in range(-2, 3):
                 try:
@@ -92,14 +98,13 @@ def transform_from_dir(dir: str, reproduce = True):
         ret.extend(all_offset)
     return ret
 
-def tokens_id_to_midi(tokens_id: list[int], bpm=140):
-    tokens = [vocab[i] for i in tokens_id]
+def tokens_id_to_midi(token_lst: list[Token], bpm=140):
     unit = 60 / bpm / BEAT_PEICES
     melodys: list[PMNote] = []
     chords: list[PMNote] = []
 
     current_units = 0
-    for i in tokens:
+    for i in token_lst:
         if isinstance(i, End):
             break
         elif isinstance(i, Empty):

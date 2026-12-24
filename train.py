@@ -9,7 +9,7 @@ token_streams = transform_from_dir("midi_samples")
 print(f'sample count: {len(token_streams)}')
 
 loop(
-    torch.tensor(token_streams),
+    torch.tensor([[token.token_id for token in stream] for stream in token_streams]),
     f"checkpoints/{checkpoint_name}",
     resume=False,
 )
