@@ -1,17 +1,196 @@
-from ._vocab_table import *
+from ._vocab_table import vocab
 from torch import nn, Tensor
 import torch
+import os
 
 
 class StaryModel(nn.Module):
-    def __init__(self, embedding_dim = 128, num_layers = 6, nhead = 8) -> None:
+    """用于音乐 token 序列的自回归 Transformer 模型。"""
+
+    def __init__(
+        self,
+        embedding_dim: int = 128,
+        num_layers: int = 6,
+        nhead: int = 8,
+        dropout: float = 0.1,
+        max_sequence_length: int = 4096,
+    ) -> None:
         super().__init__()
-        self.embed = nn.Embedding(vocab.size, embedding_dim)
-        self.transformer = nn.TransformerDecoder(
-            nn.TransformerDecoderLayer(d_model=embedding_dim, nhead=nhead, batch_first=True),
-            num_layers
+
+        if embedding_dim % nhead != 0:
+            raise ValueError("embedding_dim 必须能被 nhead 整除")
+
+        self.embed = nn.Embedding(vocab.size, embedding_dim, padding_idx=0)
+        self.position = nn.Embedding(max_sequence_length, embedding_dim)
+        self.dropout = nn.Dropout(dropout)
+
+        encoder_layer = nn.TransformerEncoderLayer(
+            d_model=embedding_dim,
+            nhead=nhead,
+            dim_feedforward=embedding_dim * 4,
+            dropout=dropout,
+            activation="gelu",
+            batch_first=True,
+            norm_first=True,
+        )
+        self.transformer = nn.TransformerEncoder(
+            encoder_layer,
+            num_layers=num_layers,
+            norm=nn.LayerNorm(embedding_dim),
         )
         self.linear = nn.Linear(embedding_dim, vocab.size)
 
-    def forward(self, data: Tensor, tgt_mask = None):
-        return self.linear(self.transformer(tgt=self.embed(data), memory=None, tgt_mask=tgt_mask))
+    def forward(
+        self,
+        data: Tensor,
+        tgt_mask: Tensor | None = None,
+        padding_mask: Tensor | None = None,
+    ) -> Tensor:
+        if data.ndim != 2:
+            raise ValueError("data 的形状应为 (batch, sequence)")
+
+        sequence_length = data.size(1)
+        if sequence_length > self.position.num_embeddings:
+            raise ValueError(
+                f"序列长度不能超过 {self.position.num_embeddings}"
+            )
+
+        positions = torch.arange(sequence_length, device=data.device)
+        embedded = self.embed(data) + self.position(positions).unsqueeze(0)
+        embedded = self.dropout(embedded)
+
+        if tgt_mask is None:
+            tgt_mask = torch.triu(
+                torch.ones(
+                    (sequence_length, sequence_length),
+                    dtype=torch.bool,
+                    device=data.device,
+                ),
+                diagonal=1,
+            )
+
+        hidden = self.transformer(
+            embedded,
+            mask=tgt_mask,
+            src_key_padding_mask=padding_mask,
+            is_causal=tgt_mask.dtype == torch.bool,
+        )
+        return self.linear(hidden)
+
+def loop(
+    data: Tensor,
+    checkpoint_path: str,
+    save_interval: int = 3,
+    epochs: int = 100,
+    batch_size: int | None = None,
+    learning_rate: float = 1e-3,
+):
+    """训练自回归模型。
+
+    `data` 的形状为 (batch, sequence)，每个序列相邻 token 构成
+    (输入, 下一位置目标) 配对；Padding token（ID 0）不参与损失计算。
+    """
+    if data.ndim != 2:
+        raise ValueError("data 的形状应为 (batch, sequence)")
+    if data.size(0) == 0:
+        raise ValueError("训练数据不能为空")
+    if data.size(1) < 2:
+        raise ValueError("每条训练序列至少需要两个 token")
+    if save_interval <= 0:
+        raise ValueError("save_interval 必须大于 0")
+    if epochs <= 0:
+        raise ValueError("epochs 必须大于 0")
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model = StaryModel().to(device)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=learning_rate)
+    criterion = nn.CrossEntropyLoss(ignore_index=0)
+
+    checkpoint_dir = os.path.dirname(os.path.abspath(checkpoint_path))
+    os.makedirs(checkpoint_dir, exist_ok=True)
+
+    start_epoch = 1
+    if os.path.isfile(checkpoint_path):
+        checkpoint = torch.load(checkpoint_path, map_location=device)
+        model.load_state_dict(checkpoint["model"])
+        optimizer.load_state_dict(checkpoint["optimizer"])
+        start_epoch = int(checkpoint.get("epoch", 0)) + 1
+        print(f"已恢复训练检查点：epoch {start_epoch - 1}")
+
+    if batch_size is None:
+        batch_size = data.size(0)
+    if batch_size <= 0:
+        raise ValueError("batch_size 必须大于 0")
+
+    data = data.to(device)
+    model.train()
+    epoch = start_epoch - 1
+
+    try:
+        for epoch in range(start_epoch, epochs + 1):
+            permutation = torch.randperm(data.size(0), device=device)
+            total_loss = 0.0
+            token_count = 0
+
+            for batch_start in range(0, data.size(0), batch_size):
+                indices = permutation[batch_start:batch_start + batch_size]
+                batch = data.index_select(0, indices)
+
+                inputs = batch[:, :-1]
+                targets = batch[:, 1:]
+                padding_mask = inputs.eq(0)
+
+                optimizer.zero_grad(set_to_none=True)
+                logits = model(inputs, padding_mask=padding_mask)
+
+                loss = criterion(
+                    logits.reshape(-1, logits.size(-1)),
+                    targets.reshape(-1),
+                )
+                loss.backward()
+                nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+                optimizer.step()
+
+                valid_tokens = targets.ne(0).sum().item()
+                total_loss += loss.item() * valid_tokens
+                token_count += valid_tokens
+
+            average_loss = total_loss / max(token_count, 1)
+            print(f"Epoch {epoch}/{epochs} - loss: {average_loss:.6f}")
+
+            if epoch % save_interval == 0:
+                torch.save(
+                    {
+                        "epoch": epoch,
+                        "model": model.state_dict(),
+                        "optimizer": optimizer.state_dict(),
+                        "loss": average_loss,
+                    },
+                    checkpoint_path,
+                )
+                print(f"已保存检查点：{checkpoint_path}")
+
+        torch.save(
+            {
+                "epoch": epochs,
+                "model": model.state_dict(),
+                "optimizer": optimizer.state_dict(),
+            },
+            checkpoint_path,
+        )
+        print(f"训练完成，已保存检查点：{checkpoint_path}")
+
+    except KeyboardInterrupt:
+        torch.save(
+            {
+                "epoch": epoch,
+                "model": model.state_dict(),
+                "optimizer": optimizer.state_dict(),
+            },
+            checkpoint_path,
+        )
+        print(f"训练已中断，已保存检查点：{checkpoint_path}")
+
+    return model
+
+__all__ = ['StaryModel', 'loop']
