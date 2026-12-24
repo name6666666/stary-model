@@ -89,13 +89,14 @@ class VocabTable:
             raise VocabError('注册还未终止')
         return self._get_token(key)
 
-    def _get_token(self, integer: int) -> TokenKind:
+    def _get_token(self, token_id: int) -> TokenKind:
+        integer = token_id
         if 0 <= integer < cast(int, self._size):
             for i in self._token_kinds:
                 if 0 <= integer <= i.max:
                     return i.from_int(integer)
                 integer -= i.max + 1
-        raise VocabError(f'token id {integer}不合法')
+        raise VocabError(f'token id {token_id}不合法')
 
     def _get_id(self, token_kind: TokenKind) -> int:
         offset = 0
