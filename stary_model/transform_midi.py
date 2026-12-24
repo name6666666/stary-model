@@ -34,7 +34,10 @@ KIND_TABLE = {
     'A7': ChordKind.DT_MIN,
     'C7': ChordKind.DT_MAJ,
     'Gm7': ChordKind.DT_MAJ,
-    'Gm': ChordKind.DT_MAJ
+    'Gm': ChordKind.DT_MAJ,
+    'F#dim': ChordKind.DD,
+    'F#dim7': ChordKind.DD,
+    'Fm7b5': ChordKind.DD,
 }
 def infer_kind(pitches: list[int]) -> ChordKind:
     chords = [i.chord for i in from_pitches_to_chords(pitches)]
