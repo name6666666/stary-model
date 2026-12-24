@@ -50,7 +50,7 @@ class TokenKind(BaseModel, ABC):
         """把整数转换为对象，from_int会在调用它的同时，用0和max检查整数"""
 
 class VocabTable:
-    """获取一个永远以0开始id，以max_id属性为最大id的词表"""
+    """注册TokenKind，获取一个永远以0开始id，以max_id属性为最大id的词表"""
     def __init__(self) -> None:
         self._token_kinds: list[type[TokenKind]] = []
         self._register_terminated = False
