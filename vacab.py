@@ -1,16 +1,15 @@
 from pydantic import BaseModel, ConfigDict
-from typing import ClassVar, Self, final, cast
+from typing import ClassVar, Self, cast
 from abc import ABC, abstractmethod
 
 class VocabError(Exception): pass
 
 class TokenKind(BaseModel, ABC):
-    """它本身是pydantic.BaseModel子类，实现和整数的相互转换和max, min类变量，配合VocabTable类就能得到词表。
-    注意，所有字段都要是不可变对象，min和max不要重复赋值，不要赋给实例，以防出现未定义行为"""
+    """它本身是pydantic.BaseModel子类，实现和整数的相互转换和max类变量，配合VocabTable类就能得到词表。
+    注意，所有字段都要是不可变对象，max不要重复赋值，不要赋给实例，以防出现未定义行为"""
     model_config = ConfigDict(strict=True, frozen=True)
     _tokenizer: ClassVar['VocabTable']
     max: ClassVar[int]
-    min: ClassVar[int] = 0
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -18,19 +17,20 @@ class TokenKind(BaseModel, ABC):
             if var not in cls.__dict__:
                 raise VocabError(f'未设置{var}')
         check('max')
-        check('min')
-        final(cls)
-
+        def __init_subclass__(*a, **k):
+            raise VocabError('禁止继承TokenKind的子类')
+        cls.__init_subclass__ = __init_subclass__
+    
     def to_int(self) -> int:
         ret = self._to_int()
-        if not (self.min <= ret <= self.max):
-            raise VocabError(f'整数{ret}超出范围{self.min}~{self.max}')
+        if not (0 <= ret <= self.max):
+            raise VocabError(f'整数{ret}超出范围{0}~{self.max}')
         return ret
 
     @classmethod
     def from_int(cls, integer: int) -> Self:
-        if not (cls.min <= integer <= cls.max):
-            raise VocabError(f'整数{integer}超出范围{cls.min}~{cls.max}')
+        if not (0 <= integer <= cls.max):
+            raise VocabError(f'整数{integer}超出范围{0}~{cls.max}')
         return cls._from_int(integer)
 
     @property
@@ -42,12 +42,12 @@ class TokenKind(BaseModel, ABC):
 
     @abstractmethod
     def _to_int(self) -> int:
-        """把对象转换为整数，to_int会在调用它的同时，用max和min检查转换结果"""
+        """把对象转换为整数，to_int会在调用它的同时，用0和max检查转换结果"""
 
     @classmethod
     @abstractmethod
     def _from_int(cls, integer: int) -> Self:
-        """把整数转换为对象，from_int会在调用它的同时，用max和min检查整数"""
+        """把整数转换为对象，from_int会在调用它的同时，用0和max检查整数"""
 
 class VocabTable:
     """获取一个永远以0开始id，以max_id属性为最大id的词表"""
@@ -72,7 +72,7 @@ class VocabTable:
     def terminate_register(self, validate = True):
         max = 0
         for i in self._token_kinds:
-            max += i.max - i.min
+            max += i.max
         self._max_id = max
         if validate:
             tokens = [self._get_token(i) for i in range(max)]
@@ -88,9 +88,9 @@ class VocabTable:
     def _get_token(self, integer: int) -> TokenKind:
         if integer >= 0:
             for i in self._token_kinds:
-                if 0 <= integer <= i.max - i.min:
+                if 0 <= integer <= i.max:
                     return i.from_int(integer)
-                integer -= i.max - i.min + 1
+                integer -= i.max + 1
         raise VocabError(f'token id {integer}不合法')
 
     def _get_id(self, token_kind: TokenKind) -> int:
@@ -98,7 +98,7 @@ class VocabTable:
         for i in self._token_kinds:
             if isinstance(token_kind, i):
                 return token_kind.to_int() + offset
-            offset += i.max - i.min + 1
+            offset += i.max + 1
         raise VocabError(f'token kind {token_kind}不合法')
 
 __all__ = ['VocabError', 'TokenKind', 'VocabTable']
