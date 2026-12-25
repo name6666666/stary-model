@@ -1,3 +1,5 @@
+"""此模块由AI负责"""
+
 from ._vocab_table import vocab, End, Padding
 from torch import nn, Tensor
 import torch
