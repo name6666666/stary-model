@@ -116,7 +116,7 @@ def tokens_id_to_midi(token_lst: list[Token], bpm=140):
                 chords.append(
                     PMNote(
                         pitch=pitch + 36,
-                        velocity=127,
+                        velocity=90,
                         start=current_units * unit,
                         end=current_units * unit + unit * 2
                     )
@@ -124,7 +124,7 @@ def tokens_id_to_midi(token_lst: list[Token], bpm=140):
         elif isinstance(i, Note):
             melodys.append(
                 PMNote(
-                    pitch=i.tone + (i.oct + 7) * 12, # type: ignore
+                    pitch=i.tone + (i.oct + 6) * 12, # type: ignore
                     velocity=127,
                     start=current_units * unit,
                     end=current_units * unit + unit * 2
