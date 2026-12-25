@@ -1,16 +1,18 @@
 from pretty_midi import PrettyMIDI, Instrument, Note as PMNote
 from typing import cast
 from pychord import find_chords_from_notes, Chord as PCChord
-from itertools import zip_longest
+from itertools import zip_longest, permutations
 from pathlib import Path
 from ._vocab_table import *
 
 
 NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
-def from_pitches_to_chords(pitches: list[int]) -> list[str]:
-    ret: list[str] = []
-    for i in find_chords_from_notes([NOTE_NAMES[i % 12] for i in pitches]):
-        ret.append(i.chord.split('/')[0].strip())
+def from_pitches_to_chords(pitches: list[int]) -> set[str]:
+    ret: set[str] = set()
+    notes = set([NOTE_NAMES[i % 12] for i in pitches])
+    for one_of_notes in permutations(notes, len(notes)):
+        for i in find_chords_from_notes(list(one_of_notes)):
+            ret.add(i.chord.split('/')[0].strip())
     return ret
 
 KIND_TABLE: dict[ChordKind, list[str]] = {
@@ -34,7 +36,7 @@ def infer_kind(pitches: list[int]) -> ChordKind:
     for k in table:
         if k in chords:
             return table[k]
-    raise ValueError(f'非法音调列表{pitches} ({','.join(NOTE_NAMES[i % 12] for i in pitches)})，和弦列表为{chords}')
+    raise ValueError(f'非法音调列表{pitches} ({','.join(NOTE_NAMES[i % 12] for i in pitches)})，和弦集合为{chords}')
 
 def quantize(notes: list[PMNote], unit: float):
     """这个函数由AI编写"""

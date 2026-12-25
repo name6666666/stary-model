@@ -97,15 +97,29 @@ def loop(
         raise ValueError("训练数据不能为空")
     if data.size(1) < 2:
         raise ValueError("每条训练序列至少需要两个 token")
+
+    padding_id = Padding().token_id
+    end_id = End().token_id
+    end_positions = (data == end_id).long().argmax(dim=1)
+    has_end = (data == end_id).any(dim=1)
+    lengths = torch.where(has_end, end_positions + 1, (data != padding_id).sum(dim=1))
+    useful_length = min(int(lengths.max().item()), data.size(1))
+    if useful_length < 2:
+        raise ValueError("训练序列中没有有效内容")
+    data = data[:, :useful_length]
+
     if save_interval <= 0:
         raise ValueError("save_interval 必须大于 0")
     if epochs <= 0:
         raise ValueError("epochs 必须大于 0")
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if torch.cuda.is_available():
+        torch.backends.cudnn.benchmark = True
     model = StaryModel().to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=learning_rate)
-    criterion = nn.CrossEntropyLoss(ignore_index=Padding().token_id, label_smoothing=0.05)
+    criterion = nn.CrossEntropyLoss(ignore_index=padding_id, label_smoothing=0.05)
+    scaler = torch.cuda.amp.GradScaler(enabled=device.type == "cuda")
 
     checkpoint_dir = os.path.dirname(os.path.abspath(checkpoint_path))
     os.makedirs(checkpoint_dir, exist_ok=True)
@@ -124,12 +138,14 @@ def loop(
         raise FileNotFoundError(f"检查点文件不存在：{checkpoint_path}")
 
     if batch_size is None:
-        batch_size = data.size(0)
+        batch_size = min(4, data.size(0)) if device.type == "cuda" else min(1, data.size(0))
     if batch_size <= 0:
         raise ValueError("batch_size 必须大于 0")
 
     data = data.to(device)
+    print(f"Training device: {device.type}, effective length: {data.size(1)}, batch size: {batch_size}", flush=True)
     model.train()
+
     epoch = start_epoch - 1
 
     try:
@@ -144,18 +160,21 @@ def loop(
 
                 inputs = batch[:, :-1]
                 targets = batch[:, 1:]
-                padding_mask = inputs.eq(0)
+                padding_mask = inputs.eq(padding_id)
 
                 optimizer.zero_grad(set_to_none=True)
-                logits = model(inputs, padding_mask=padding_mask)
+                with torch.cuda.amp.autocast(enabled=device.type == "cuda"):
+                    logits = model(inputs, padding_mask=padding_mask)
+                    loss = criterion(
+                        logits.reshape(-1, logits.size(-1)),
+                        targets.reshape(-1),
+                    )
 
-                loss = criterion(
-                    logits.reshape(-1, logits.size(-1)),
-                    targets.reshape(-1),
-                )
-                loss.backward()
+                scaler.scale(loss).backward()
+                scaler.unscale_(optimizer)
                 nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
-                optimizer.step()
+                scaler.step(optimizer)
+                scaler.update()
 
                 valid_tokens = targets.ne(0).sum().item()
                 total_loss += loss.item() * valid_tokens
